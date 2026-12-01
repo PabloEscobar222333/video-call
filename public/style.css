@@ -1,0 +1,713 @@
+:root {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --surface: #1a1d24;
+  --surface-2: #262b35;
+  --surface-3: #313744;
+  --border: #2f3541;
+  --text: #e8eaef;
+  --muted: #9aa3b2;
+  --accent: #4f8cff;
+  --accent-hover: #6b9fff;
+  --danger: #e5484d;
+  --danger-hover: #f0646a;
+  --radius: 14px;
+  --gap: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation; /* no double-tap zoom delay on phones */
+  -webkit-tap-highlight-color: transparent;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* ---------- Lobby ---------- */
+
+.lobby {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.lobby-card {
+  width: 100%;
+  max-width: 980px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
+  gap: 32px;
+  align-items: center;
+}
+
+.preview {
+  aspect-ratio: 16 / 9;
+}
+
+.preview-msg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.preview-msg:empty {
+  display: none;
+}
+
+.preview-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  display: flex;
+  justify-content: center;
+  gap: var(--gap);
+}
+
+.join-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.join-form h1 {
+  margin: 0;
+  font-size: 30px;
+  letter-spacing: -0.02em;
+}
+
+.join-form p {
+  margin: 0;
+}
+
+.join-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.join-form input {
+  font: inherit;
+  font-size: 16px; /* prevents iOS zoom on focus */
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  outline: none;
+}
+
+.join-form input:focus {
+  border-color: var(--accent);
+}
+
+.primary {
+  background: var(--accent);
+  color: #fff;
+  border: 0;
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .primary:hover {
+    background: var(--accent-hover);
+  }
+}
+
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error {
+  color: var(--danger-hover);
+  min-height: 1.4em;
+}
+
+@media (max-width: 760px) {
+  .lobby-card {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .preview {
+    aspect-ratio: 3 / 4;
+    max-height: 55dvh;
+    width: 100%;
+  }
+}
+
+/* ---------- Call layout ---------- */
+
+.call {
+  height: 100vh; /* fallback for browsers without dvh */
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  min-height: 52px;
+}
+
+.room-info {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.room-info strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .chip:hover {
+    background: var(--surface-3);
+  }
+}
+
+.chip svg {
+  width: 16px;
+  height: 16px;
+}
+
+.main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--gap);
+  padding: 0 12px;
+}
+
+.stage {
+  display: none;
+  min-width: 0;
+  min-height: 0;
+}
+
+.call.has-stage .stage {
+  display: flex;
+  flex: 1;
+}
+
+.stage > .tile {
+  flex: 1;
+}
+
+.grid {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr));
+}
+
+/* When something is on stage, the grid becomes a side strip */
+.call.has-stage .grid {
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.call.has-stage .grid > .tile {
+  flex: 0 0 auto;
+  aspect-ratio: 16 / 9;
+}
+
+.pip-slot {
+  position: absolute;
+  right: 24px;
+  bottom: 12px;
+  width: clamp(120px, 22vw, 260px);
+  aspect-ratio: 16 / 9;
+  z-index: 5;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.pip-slot:empty {
+  display: none;
+}
+
+.pip-slot > .tile {
+  width: 100%;
+  height: 100%;
+}
+
+.self-view-banner {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: calc(100% - 24px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  background: rgba(26, 29, 36, 0.9);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.self-view-banner .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+
+.self-view-banner.cam-live .dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25);
+}
+
+.self-view-banner #selfViewText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.self-view-banner .banner-btn {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .self-view-banner .banner-btn:hover {
+    background: var(--surface-3);
+  }
+}
+
+@media (max-width: 760px) {
+  .main {
+    flex-direction: column;
+    padding: 0 8px;
+  }
+  .call.has-stage .grid {
+    flex: 0 0 110px;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .call.has-stage .grid > .tile {
+    height: 100%;
+    aspect-ratio: 4 / 3;
+  }
+  .pip-slot {
+    right: 16px;
+    bottom: 12px;
+    width: 28vw;
+    aspect-ratio: 3 / 4;
+  }
+}
+
+/* ---------- Tiles ---------- */
+
+.tile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.tile video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+.tile.screen video {
+  object-fit: contain;
+}
+
+.tile.mirrored video {
+  transform: scaleX(-1);
+}
+
+.grid > .tile,
+.stage > .tile {
+  cursor: pointer;
+}
+
+.tile .label {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 2;
+}
+
+.tile .label svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--danger-hover);
+  display: none;
+}
+
+.tile.mic-off .label svg {
+  display: block;
+}
+
+.tile .avatar {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  background: var(--surface);
+}
+
+.tile .avatar span {
+  width: clamp(40px, 30%, 88px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: clamp(16px, 4vw, 30px);
+}
+
+.tile.video-off .avatar {
+  display: grid;
+}
+
+.tile .status {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+  z-index: 2;
+}
+
+.tile .status:empty {
+  display: none;
+}
+
+/* Fullscreen button, only on shared screens: lets phone users enlarge a desktop screen */
+.tile .fs {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.tile .fs svg {
+  width: 20px;
+  height: 20px;
+}
+
+.tile.screen .fs {
+  display: grid;
+}
+
+.tile:fullscreen {
+  border-radius: 0;
+  background: #000;
+}
+
+.tile:fullscreen video {
+  object-fit: contain;
+}
+
+.tile:-webkit-full-screen {
+  border-radius: 0;
+  background: #000;
+}
+
+/* ---------- Controls ---------- */
+
+.controls {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+}
+
+.ctrl {
+  width: 50px;
+  height: 50px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  transition: background 0.15s;
+}
+
+.preview .ctrl {
+  background: rgba(30, 34, 42, 0.8);
+  backdrop-filter: blur(6px);
+}
+
+
+.ctrl svg {
+  width: 22px;
+  height: 22px;
+}
+
+.ctrl.off {
+  background: var(--danger);
+}
+
+
+.ctrl.active {
+  background: var(--accent);
+}
+
+
+.ctrl.leave {
+  width: 66px;
+  border-radius: 25px;
+  background: var(--danger);
+}
+
+@media (hover: hover) {
+  .ctrl:hover {
+    background: var(--surface-3);
+  }
+  .ctrl.off:hover,
+  .ctrl.leave:hover {
+    background: var(--danger-hover);
+  }
+  .ctrl.active:hover {
+    background: var(--accent-hover);
+  }
+}
+
+.ctrl:active {
+  transform: scale(0.94);
+}
+
+.ctrl.leave svg {
+  transform: rotate(135deg);
+}
+
+.ctrl:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (max-width: 420px) {
+  .ctrl {
+    width: 46px;
+    height: 46px;
+  }
+  .ctrl.leave {
+    width: 58px;
+  }
+}
+
+/* Small phones (iPhone SE, older Androids): keep all controls on one row */
+@media (max-width: 380px) {
+  :root {
+    --gap: 6px;
+  }
+  .controls {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .ctrl {
+    width: 42px;
+    height: 42px;
+  }
+  .ctrl svg {
+    width: 20px;
+    height: 20px;
+  }
+  .ctrl.leave {
+    width: 52px;
+  }
+  .chip span {
+    display: none; /* icon-only invite button */
+  }
+  .chip {
+    padding: 8px;
+  }
+}
+
+/* Phone in landscape: move controls to a column on the right to free up height */
+@media (max-height: 500px) and (orientation: landscape) {
+  .call {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      'top controls'
+      'main controls';
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .topbar {
+    grid-area: top;
+    min-height: 0;
+    padding: 6px 12px;
+  }
+  .main {
+    grid-area: main;
+    flex-direction: row;
+    padding: 0 0 8px 12px;
+  }
+  .controls {
+    grid-area: controls;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 12px;
+    overflow-y: auto;
+  }
+  .ctrl {
+    width: 42px;
+    height: 42px;
+    flex: none;
+  }
+  .ctrl svg {
+    width: 20px;
+    height: 20px;
+  }
+  .ctrl.leave {
+    width: 42px;
+    border-radius: 50%;
+  }
+  .call.has-stage .grid {
+    flex: 0 0 min(200px, 28vw);
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .call.has-stage .grid > .tile {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .pip-slot {
+    right: 12px;
+    bottom: 16px;
+    width: 22vw;
+    aspect-ratio: 16 / 9;
+  }
+  .toast {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- Toast ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 12px);
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--surface-3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+  z-index: 20;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

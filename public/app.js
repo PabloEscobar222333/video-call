@@ -1,0 +1,1009 @@
+// WebRTC video chat client.
+//
+// Topology: full mesh. Every participant has one RTCPeerConnection per other
+// participant. Each connection carries:
+//   - the camera stream (audio + video), always
+//   - the screen stream (video [+ audio]), only while screen sharing
+// Because the screen is sent as an *extra* stream instead of replacing the
+// camera track, everyone keeps seeing your camera while you present.
+//
+// Negotiation uses the "perfect negotiation" pattern so either side can add or
+// remove tracks (e.g. start/stop screen share) at any time without glare.
+
+const $ = (sel) => document.querySelector(sel);
+
+const VIDEO_CONSTRAINTS = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+const AUDIO_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+const ICONS = {
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  micOff:
+    '<path d="m2 2 20 20"/><path d="M18.9 13.5A7 7 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.3V5a3 3 0 0 0-5.7-1.3"/><path d="M9 9v3a3 3 0 0 0 5.1 2.1"/><path d="M12 19v3"/>',
+  cam: '<path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  camOff:
+    '<path d="m2 2 20 20"/><path d="M10.7 6H14a2 2 0 0 1 2 2v3.3l1 1L22 9v7"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/>',
+  flip: '<path d="M20 7h-3.5l-2-3h-5l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/><path d="M9 13.5a3 3 0 0 1 5.4-1.8"/><path d="M14.5 10v1.9h-1.9"/><path d="M15 13.5a3 3 0 0 1-5.4 1.8"/><path d="M9.5 17v-1.9h1.9"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff:
+    '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  screen: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m9 10 3-3 3 3"/><path d="M12 7v6"/>',
+  screenOff: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m9.5 7.5 5 5"/><path d="m14.5 7.5-5 5"/>',
+  popout: '<path d="M21 11V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/><rect x="13" y="13" width="9" height="7" rx="1"/>',
+  fullscreen: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  phone:
+    '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/>',
+};
+
+function icon(name) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+const state = {
+  ws: null,
+  myId: null,
+  name: '',
+  room: '',
+  inCall: false,
+  rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
+  localStream: new MediaStream(), // camera + mic (stream object stays the same across camera flips)
+  screenStream: null,
+  facingMode: 'user', // 'user' (front) | 'environment' (back) | undefined on desktop webcams
+  cameraCount: 0,
+  micOn: true,
+  camOn: true,
+  hideSelfView: false,
+  flipping: false,
+  /** @type {Map<string, Peer>} */
+  peers: new Map(),
+  /** @type {Map<string, Tile>} */
+  tiles: new Map(),
+  featuredKey: null,
+};
+
+/**
+ * @typedef {Object} Peer
+ * @property {string} id
+ * @property {string} name
+ * @property {RTCPeerConnection} pc
+ * @property {boolean} polite
+ * @property {boolean} makingOffer
+ * @property {boolean} ignoreOffer
+ * @property {Record<string, RTCRtpSender>} camSenders
+ * @property {RTCRtpSender[]} screenSenders
+ * @property {Map<string, MediaStream>} remoteStreams
+ * @property {{audio:boolean, video:boolean, camStreamId:string|null, screenStreamId:string|null}} meta
+ * @property {Promise<void>} queue
+ */
+
+/** @typedef {{el: HTMLElement, video: HTMLVideoElement}} Tile */
+
+// ---------------------------------------------------------------------------
+// Local media
+// ---------------------------------------------------------------------------
+
+async function startLocalMedia() {
+  const msg = $('#previewMsg');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    msg.textContent = 'Camera access needs HTTPS (or localhost). Open this page over https:// to use your camera.';
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { ...VIDEO_CONSTRAINTS, facingMode: 'user' },
+      audio: AUDIO_CONSTRAINTS,
+    });
+    stream.getTracks().forEach((t) => state.localStream.addTrack(t));
+    msg.textContent = '';
+  } catch (err) {
+    console.warn('Camera+mic failed, trying mic only', err);
+    try {
+      const audio = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
+      audio.getTracks().forEach((t) => state.localStream.addTrack(t));
+      state.camOn = false;
+      msg.textContent = 'No camera available — joining with audio only.';
+    } catch (err2) {
+      console.warn('Mic failed too', err2);
+      state.camOn = false;
+      state.micOn = false;
+      msg.textContent = 'Camera and microphone are blocked. You can still join to watch and listen.';
+    }
+  }
+  const vt = state.localStream.getVideoTracks()[0];
+  if (vt) state.facingMode = vt.getSettings().facingMode ?? 'user';
+  attachPreview();
+  await refreshCameraCount();
+  syncControls();
+}
+
+function attachPreview() {
+  const video = $('#previewVideo');
+  video.srcObject = state.localStream;
+  $('#previewTile').classList.toggle('mirrored', isMirrored());
+  video.play().catch(() => {});
+}
+
+function isMirrored() {
+  // Mirror the self view for front/desktop cameras only; the back camera should read naturally.
+  return state.facingMode !== 'environment';
+}
+
+async function refreshCameraCount() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    state.cameraCount = devices.filter((d) => d.kind === 'videoinput').length;
+  } catch {
+    state.cameraCount = 0;
+  }
+}
+
+/**
+ * Switch between front and back camera (or cycle cameras on desktop).
+ * Uses RTCRtpSender.replaceTrack so the call keeps going with no renegotiation.
+ */
+async function flipCamera() {
+  if (state.flipping) return;
+  const oldTrack = state.localStream.getVideoTracks()[0];
+  if (!oldTrack) return;
+  state.flipping = true;
+  syncControls();
+
+  const oldDeviceId = oldTrack.getSettings().deviceId;
+  const wanted = state.facingMode === 'environment' ? 'user' : 'environment';
+  const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+
+  // Many phones can't open two cameras at once, so release the current one first.
+  oldTrack.stop();
+
+  let newTrack = null;
+  let gotWantedFacing = false;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO_CONSTRAINTS, facingMode: { exact: wanted } } });
+    newTrack = s.getVideoTracks()[0];
+    gotWantedFacing = true;
+    // Some desktop browsers ignore facingMode and hand back the same camera.
+    if (newTrack.getSettings().deviceId === oldDeviceId && cameras.length > 1) {
+      newTrack.stop();
+      newTrack = null;
+      gotWantedFacing = false;
+    }
+  } catch {
+    /* facingMode not supported (typical on laptops) – fall back to deviceId cycling */
+  }
+
+  if (!newTrack && cameras.length > 1) {
+    const idx = cameras.findIndex((c) => c.deviceId === oldDeviceId);
+    const next = cameras[(idx + 1) % cameras.length];
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { ...VIDEO_CONSTRAINTS, deviceId: { exact: next.deviceId } } });
+      newTrack = s.getVideoTracks()[0];
+    } catch (err) {
+      console.warn('Could not open next camera', err);
+    }
+  }
+
+  if (!newTrack) {
+    // Couldn't switch — reopen the original camera so the call doesn't lose video.
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { ...VIDEO_CONSTRAINTS, deviceId: oldDeviceId ? { exact: oldDeviceId } : undefined },
+      });
+      newTrack = s.getVideoTracks()[0];
+    } catch (err) {
+      console.error('Lost camera', err);
+    }
+    toast('Could not switch camera');
+  }
+
+  state.localStream.removeTrack(oldTrack);
+  if (newTrack) {
+    newTrack.enabled = state.camOn;
+    state.localStream.addTrack(newTrack);
+    // Desktop webcams usually don't report facingMode; treat them as front-facing (mirrored).
+    state.facingMode = newTrack.getSettings().facingMode ?? (gotWantedFacing ? wanted : 'user');
+  }
+
+  // Swap the outgoing track on every connection in place.
+  await Promise.all(
+    [...state.peers.values()].map((peer) => {
+      const sender = peer.camSenders.video;
+      if (sender) return sender.replaceTrack(newTrack).catch((e) => console.warn('replaceTrack failed', e));
+      if (newTrack) peer.camSenders.video = peer.pc.addTrack(newTrack, state.localStream);
+      return null;
+    }),
+  );
+
+  refreshLocalVideos();
+  state.flipping = false;
+  afterLocalStateChange();
+}
+
+/** Re-attach the local stream after its tracks changed so every <video> picks up the new camera. */
+function refreshLocalVideos() {
+  attachPreview();
+  const tile = state.tiles.get('local:cam');
+  if (tile) {
+    tile.video.srcObject = null;
+    tile.video.srcObject = state.localStream;
+    tile.video.play().catch(() => {});
+    tile.el.classList.toggle('mirrored', isMirrored());
+  }
+}
+
+function toggleMic() {
+  const track = state.localStream.getAudioTracks()[0];
+  if (!track) return toast('No microphone available');
+  state.micOn = !state.micOn;
+  track.enabled = state.micOn;
+  afterLocalStateChange();
+}
+
+function toggleCam() {
+  const track = state.localStream.getVideoTracks()[0];
+  if (!track) return toast('No camera available');
+  state.camOn = !state.camOn;
+  track.enabled = state.camOn;
+  if (state.inCall && state.hideSelfView && state.camOn) {
+    toast('Camera is on and visible to others (self-view is hidden)');
+  }
+  afterLocalStateChange();
+}
+
+function toggleSelfView() {
+  state.hideSelfView = !state.hideSelfView;
+  if (state.hideSelfView && state.featuredKey === 'local:cam') {
+    state.featuredKey = null;
+  }
+  const hasCam = state.localStream.getVideoTracks().length > 0;
+  if (state.hideSelfView) {
+    toast(
+      state.camOn && hasCam
+        ? 'Self-view hidden — gg'
+        : 'Self-view hidden — your camera is off',
+    );
+  } else {
+    toast('Self-view shown');
+  }
+  syncControls();
+  layout();
+}
+
+function afterLocalStateChange() {
+  syncControls();
+  broadcastMeta();
+  if (state.inCall) renderLocal();
+}
+
+// ---------------------------------------------------------------------------
+// Screen sharing
+// ---------------------------------------------------------------------------
+
+const canShareScreen = !!navigator.mediaDevices?.getDisplayMedia;
+
+async function startScreenShare() {
+  if (!canShareScreen) return toast('Screen sharing is not supported on this device');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 15, max: 30 } },
+      audio: true, // tab/system audio where the browser supports it
+    });
+  } catch (err) {
+    if (err.name !== 'NotAllowedError') toast('Could not start screen share');
+    return;
+  }
+  if (!state.inCall) {
+    stream.getTracks().forEach((t) => t.stop());
+    return;
+  }
+
+  const [videoTrack] = stream.getVideoTracks();
+  if ('contentHint' in videoTrack) videoTrack.contentHint = 'detail'; // favour sharp text over framerate
+  // Fires when the user clicks the browser's own "Stop sharing" button.
+  videoTrack.addEventListener('ended', stopScreenShare);
+
+  state.screenStream = stream;
+  broadcastMeta(); // tell peers which incoming stream is the screen *before* the tracks arrive
+  for (const peer of state.peers.values()) addScreenTracks(peer);
+
+  upsertTile('local:screen', { stream, label: 'Your screen', screen: true, muted: true });
+  syncControls();
+  toast('You are sharing your screen — your camera is still on');
+}
+
+function addScreenTracks(peer) {
+  if (!state.screenStream) return;
+  peer.screenSenders = state.screenStream.getTracks().map((t) => peer.pc.addTrack(t, state.screenStream));
+}
+
+function stopScreenShare() {
+  if (!state.screenStream) return;
+  state.screenStream.getTracks().forEach((t) => t.stop());
+  for (const peer of state.peers.values()) {
+    for (const sender of peer.screenSenders) {
+      try {
+        peer.pc.removeTrack(sender); // triggers renegotiation
+      } catch {
+        /* connection may already be closed */
+      }
+    }
+    peer.screenSenders = [];
+  }
+  state.screenStream = null;
+  broadcastMeta();
+  removeTile('local:screen');
+  syncControls();
+}
+
+// ---------------------------------------------------------------------------
+// Signaling
+// ---------------------------------------------------------------------------
+
+function wsSend(msg) {
+  if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
+}
+
+function sendSignal(to, data) {
+  wsSend({ type: 'signal', to, data });
+}
+
+function localMeta() {
+  return {
+    kind: 'meta',
+    audio: state.micOn && state.localStream.getAudioTracks().length > 0,
+    video: state.camOn && state.localStream.getVideoTracks().length > 0,
+    camStreamId: state.localStream.id,
+    screenStreamId: state.screenStream?.id ?? null,
+  };
+}
+
+function broadcastMeta() {
+  const meta = localMeta();
+  for (const id of state.peers.keys()) sendSignal(id, meta);
+}
+
+async function joinRoom(name, room) {
+  state.name = name;
+  state.room = room;
+  try {
+    const res = await fetch('/config');
+    if (res.ok) state.rtcConfig = { iceServers: (await res.json()).iceServers };
+  } catch {
+    /* fall back to default STUN */
+  }
+
+  return new Promise((resolve, reject) => {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    state.ws = ws;
+    let joined = false;
+
+    ws.onopen = () => wsSend({ type: 'join', room, name });
+    ws.onerror = () => {
+      if (!joined) reject(new Error('Could not reach the server'));
+    };
+    ws.onclose = () => {
+      if (!joined) return reject(new Error('Connection closed'));
+      if (state.inCall) {
+        toast('Disconnected from server');
+        leaveRoom();
+      }
+    };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      switch (msg.type) {
+        case 'joined':
+          joined = true;
+          state.myId = msg.id;
+          enterCallView();
+          for (const p of msg.peers) createPeer(p.id, p.name);
+          resolve();
+          break;
+        case 'peer-joined':
+          createPeer(msg.id, msg.name);
+          toast(`${msg.name} joined`);
+          break;
+        case 'peer-left': {
+          const peer = state.peers.get(msg.id);
+          if (peer) toast(`${peer.name} left`);
+          removePeer(msg.id);
+          break;
+        }
+        case 'signal':
+          handleSignal(msg.from, msg.data);
+          break;
+        case 'error':
+          if (!joined) reject(new Error(msg.message));
+          else toast(msg.message);
+          ws.close();
+          break;
+      }
+    };
+  });
+}
+
+function leaveRoom() {
+  state.inCall = false;
+  state.hideSelfView = false;
+  releaseWakeLock();
+  stopScreenShare();
+  for (const id of [...state.peers.keys()]) removePeer(id);
+  if (state.ws) {
+    state.ws.onclose = null;
+    state.ws.close();
+    state.ws = null;
+  }
+  for (const key of [...state.tiles.keys()]) removeTile(key);
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  $('#call').hidden = true;
+  $('#lobby').hidden = false;
+  $('#joinBtn').disabled = false;
+  syncControls();
+  attachPreview();
+}
+
+// ---------------------------------------------------------------------------
+// Peer connections (perfect negotiation)
+// ---------------------------------------------------------------------------
+
+function createPeer(id, name) {
+  if (state.peers.has(id)) return state.peers.get(id);
+
+  const pc = new RTCPeerConnection(state.rtcConfig);
+  /** @type {Peer} */
+  const peer = {
+    id,
+    name: name || 'Guest',
+    pc,
+    polite: state.myId > id, // deterministic: exactly one side of each pair is polite
+    makingOffer: false,
+    ignoreOffer: false,
+    camSenders: {},
+    screenSenders: [],
+    remoteStreams: new Map(),
+    meta: { audio: true, video: true, camStreamId: null, screenStreamId: null },
+    queue: Promise.resolve(),
+  };
+  state.peers.set(id, peer);
+
+  // Send metadata first so the other side can tell camera vs screen apart.
+  sendSignal(id, localMeta());
+
+  for (const track of state.localStream.getTracks()) {
+    peer.camSenders[track.kind] = pc.addTrack(track, state.localStream);
+  }
+  // Make sure we can still *receive* even if we have no camera/mic ourselves.
+  if (!peer.camSenders.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
+  if (!peer.camSenders.video) pc.addTransceiver('video', { direction: 'recvonly' });
+  addScreenTracks(peer);
+
+  pc.onnegotiationneeded = async () => {
+    try {
+      peer.makingOffer = true;
+      await pc.setLocalDescription();
+      sendSignal(id, { description: pc.localDescription });
+    } catch (err) {
+      console.error('Negotiation failed', err);
+    } finally {
+      peer.makingOffer = false;
+    }
+  };
+
+  pc.onicecandidate = ({ candidate }) => {
+    if (candidate) sendSignal(id, { candidate });
+  };
+
+  pc.ontrack = ({ track, streams }) => {
+    const stream = streams[0];
+    if (!stream) return;
+    peer.remoteStreams.set(stream.id, stream);
+    track.onunmute = () => renderPeer(peer);
+    stream.onremovetrack = () => {
+      if (stream.getTracks().length === 0) peer.remoteStreams.delete(stream.id);
+      renderPeer(peer);
+    };
+    renderPeer(peer);
+  };
+
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') pc.restartIce();
+    renderPeer(peer);
+  };
+
+  renderPeer(peer);
+  updatePeopleCount();
+  return peer;
+}
+
+function handleSignal(from, data) {
+  const peer = state.peers.get(from);
+  if (!peer) return;
+  // Process messages for each peer strictly in order.
+  peer.queue = peer.queue.then(() => processSignal(peer, data)).catch((err) => console.error('Signal error', err));
+}
+
+async function processSignal(peer, data) {
+  const { pc } = peer;
+
+  if (data.kind === 'meta') {
+    const oldScreen = peer.meta.screenStreamId;
+    peer.meta = { ...peer.meta, ...data };
+    if (oldScreen && oldScreen !== data.screenStreamId) peer.remoteStreams.delete(oldScreen);
+    renderPeer(peer);
+    return;
+  }
+
+  if (data.description) {
+    const description = data.description;
+    const offerCollision = description.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
+    peer.ignoreOffer = !peer.polite && offerCollision;
+    if (peer.ignoreOffer) return;
+
+    await pc.setRemoteDescription(description);
+    if (description.type === 'offer') {
+      await pc.setLocalDescription();
+      sendSignal(peer.id, { description: pc.localDescription });
+    }
+    return;
+  }
+
+  if (data.candidate) {
+    try {
+      await pc.addIceCandidate(data.candidate);
+    } catch (err) {
+      if (!peer.ignoreOffer) throw err;
+    }
+  }
+}
+
+function removePeer(id) {
+  const peer = state.peers.get(id);
+  if (!peer) return;
+  peer.pc.close();
+  state.peers.delete(id);
+  removeTile(`${id}:cam`);
+  removeTile(`${id}:screen`);
+  updatePeopleCount();
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function renderPeer(peer) {
+  if (!state.peers.has(peer.id)) return;
+  const { camStreamId, screenStreamId } = peer.meta;
+  const screenStream = screenStreamId ? peer.remoteStreams.get(screenStreamId) : null;
+  const camStream =
+    (camStreamId && peer.remoteStreams.get(camStreamId)) ||
+    [...peer.remoteStreams.values()].find((s) => s.id !== screenStreamId) ||
+    null;
+
+  const conn = peer.pc.connectionState;
+  const status = conn === 'connected' ? '' : conn === 'failed' ? 'Reconnecting…' : conn === 'disconnected' ? 'Connection unstable' : 'Connecting…';
+
+  upsertTile(`${peer.id}:cam`, {
+    stream: camStream,
+    label: peer.name,
+    initials: peer.name,
+    videoOff: !peer.meta.video || !camStream?.getVideoTracks().length,
+    micOff: !peer.meta.audio,
+    status,
+  });
+
+  if (screenStream) {
+    upsertTile(`${peer.id}:screen`, { stream: screenStream, label: `${peer.name}'s screen`, screen: true });
+  } else {
+    removeTile(`${peer.id}:screen`);
+  }
+}
+
+function renderLocal() {
+  upsertTile('local:cam', {
+    stream: state.localStream,
+    label: `${state.name} (you)`,
+    initials: state.name,
+    muted: true,
+    mirrored: isMirrored(),
+    videoOff: !state.camOn || !state.localStream.getVideoTracks().length,
+    micOff: !state.micOn,
+  });
+}
+
+function initialsOf(name) {
+  return (name || '?')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('');
+}
+
+function upsertTile(key, opts) {
+  let tile = state.tiles.get(key);
+  const isNew = !tile;
+  if (!tile) {
+    const el = document.createElement('div');
+    el.className = 'tile';
+    el.dataset.key = key;
+    el.innerHTML = `
+      <video autoplay playsinline></video>
+      <div class="avatar"><span></span></div>
+      <div class="status"></div>
+      <button class="fs" type="button" aria-label="Full screen" title="Full screen">${icon('fullscreen')}</button>
+      <div class="label">${icon('micOff')}<span class="name"></span></div>`;
+    el.querySelector('.fs').addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFullscreen(el);
+    });
+    el.addEventListener('click', () => {
+      state.featuredKey = state.featuredKey === key ? null : key;
+      layout();
+    });
+    tile = { el, video: el.querySelector('video') };
+    state.tiles.set(key, tile);
+  }
+
+  const { el, video } = tile;
+  video.muted = !!opts.muted;
+  if (video.srcObject !== opts.stream) {
+    video.srcObject = opts.stream ?? null;
+    video.play().catch(() => {});
+  }
+  el.classList.toggle('screen', !!opts.screen);
+  el.classList.toggle('mirrored', !!opts.mirrored);
+  el.classList.toggle('video-off', !!opts.videoOff);
+  el.classList.toggle('mic-off', !!opts.micOff);
+  el.querySelector('.name').textContent = opts.label;
+  el.querySelector('.avatar span').textContent = initialsOf(opts.initials ?? opts.label);
+  el.querySelector('.status').textContent = opts.status ?? '';
+
+  // A newly started remote screen share takes the stage automatically.
+  if (isNew && opts.screen && !key.startsWith('local:')) state.featuredKey = key;
+  layout();
+}
+
+function removeTile(key) {
+  const tile = state.tiles.get(key);
+  if (!tile) return;
+  tile.video.srcObject = null;
+  tile.el.remove();
+  state.tiles.delete(key);
+  if (state.featuredKey === key) {
+    // Fall back to another active screen share, if any.
+    state.featuredKey = [...state.tiles.keys()].find((k) => k.endsWith(':screen') && !k.startsWith('local:')) ?? null;
+  }
+  layout();
+}
+
+async function toggleFullscreen(el) {
+  const video = el.querySelector('video');
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
+    return;
+  }
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone Safari: video-only fullscreen
+    else return toast('Full screen is not supported here');
+    // Android Chrome: a shared desktop screen reads much better sideways.
+    await screen.orientation?.lock?.('landscape')?.catch(() => {});
+  } catch {
+    toast('Full screen is not supported here');
+  }
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) screen.orientation?.unlock?.();
+});
+
+function place(el, parent) {
+  if (el.parentElement === parent) return;
+  parent.appendChild(el);
+  const v = el.querySelector('video');
+  if (v?.srcObject) v.play().catch(() => {}); // moving a <video> in the DOM can pause it
+}
+
+function layout() {
+  const call = $('#call');
+  const stage = $('#stage');
+  const grid = $('#grid');
+  const pipSlot = $('#pipSlot');
+
+  const keys = [...state.tiles.keys()];
+  const visibleKeys = keys.filter((k) => !(state.hideSelfView && k === 'local:cam'));
+  const staged = state.featuredKey && visibleKeys.includes(state.featuredKey) ? state.featuredKey : null;
+  if (!staged) state.featuredKey = null;
+  const rest = visibleKeys.filter((k) => k !== staged);
+  // 1:1 style: with no stage, float your own camera over the others.
+  const pipLocal = !staged && rest.length > 1 && visibleKeys.includes('local:cam');
+
+  for (const key of keys) {
+    const { el } = state.tiles.get(key);
+    if (state.hideSelfView && key === 'local:cam') el.remove();
+    else if (key === staged) place(el, stage);
+    else if (pipLocal && key === 'local:cam') place(el, pipSlot);
+    else place(el, grid);
+  }
+
+  call.classList.toggle('has-stage', !!staged);
+  sizeGrid();
+}
+
+/** Pick the column count that makes 16:9 tiles as large as possible in the available space. */
+function sizeGrid() {
+  const grid = $('#grid');
+  const n = grid.children.length || 1;
+  const { width, height } = grid.getBoundingClientRect();
+  if (!width || !height) return;
+  let best = { cols: 1, area: 0 };
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const w = Math.min(width / cols, ((height / rows) * 16) / 9);
+    const area = w * w;
+    if (area > best.area) best = { cols, area };
+  }
+  grid.style.setProperty('--cols', best.cols);
+  grid.style.setProperty('--rows', Math.ceil(n / best.cols));
+}
+
+function updatePeopleCount() {
+  const n = state.peers.size + 1;
+  $('#peopleCount').textContent = n === 1 ? 'Waiting for others…' : `${n} people`;
+}
+
+// Keep the phone screen from dimming/locking during a call.
+let wakeLock = null;
+async function requestWakeLock() {
+  if (!state.inCall || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+  } catch {
+    /* not allowed (e.g. low battery mode) */
+  }
+}
+function releaseWakeLock() {
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+// The lock is dropped automatically when the tab is hidden; take it again on return.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') requestWakeLock();
+});
+
+function enterCallView() {
+  state.inCall = true;
+  requestWakeLock();
+  $('#lobby').hidden = true;
+  $('#call').hidden = false;
+  $('#roomName').textContent = state.room;
+  const url = new URL(location.href);
+  url.searchParams.set('room', state.room);
+  history.replaceState(null, '', url);
+  renderLocal();
+  updatePeopleCount();
+  syncControls();
+}
+
+// ---------------------------------------------------------------------------
+// Picture-in-picture: keep the call visible while you present another window
+// ---------------------------------------------------------------------------
+
+const canPopout = !!document.pictureInPictureEnabled;
+
+async function togglePopout() {
+  if (document.pictureInPictureElement) {
+    await document.exitPictureInPicture().catch(() => {});
+    return;
+  }
+  // Prefer a remote camera; fall back to whatever is on stage.
+  const pick =
+    [...state.tiles.entries()].find(([k, t]) => k.endsWith(':cam') && !k.startsWith('local:') && t.video.srcObject) ??
+    (state.featuredKey && [state.featuredKey, state.tiles.get(state.featuredKey)]);
+  if (!pick) return toast('Nobody else is here yet');
+  try {
+    await pick[1].video.requestPictureInPicture();
+  } catch {
+    toast('Pop-out is not available for this video');
+  }
+}
+
+document.addEventListener('enterpictureinpicture', syncControls, true);
+document.addEventListener('leavepictureinpicture', syncControls, true);
+
+// ---------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------
+
+function syncControls() {
+  const hasMic = state.localStream.getAudioTracks().length > 0;
+  const hasCam = state.localStream.getVideoTracks().length > 0;
+  const sharing = !!state.screenStream;
+
+  for (const btn of document.querySelectorAll('[data-action]')) {
+    const action = btn.dataset.action;
+    let label = '';
+    switch (action) {
+      case 'mic':
+        btn.innerHTML = icon(state.micOn ? 'mic' : 'micOff');
+        btn.classList.toggle('off', !state.micOn);
+        btn.disabled = !hasMic;
+        label = state.micOn ? 'Mute microphone' : 'Unmute microphone';
+        break;
+      case 'cam':
+        btn.innerHTML = icon(state.camOn ? 'cam' : 'camOff');
+        btn.classList.toggle('off', !state.camOn);
+        btn.disabled = !hasCam;
+        label = state.camOn ? 'Turn camera off' : 'Turn camera on';
+        break;
+      case 'flip':
+        btn.innerHTML = icon('flip');
+        btn.hidden = state.cameraCount < 2;
+        btn.disabled = state.flipping || !hasCam;
+        label = state.facingMode === 'environment' ? 'Switch to front camera' : 'Switch to back camera';
+        break;
+      case 'selfview':
+        btn.innerHTML = icon(state.hideSelfView ? 'eyeOff' : 'eye');
+        btn.classList.toggle('active', state.hideSelfView);
+        label = state.hideSelfView
+          ? state.camOn && hasCam
+            ? 'Show self-view (gg)'
+            : 'Show self-view (camera is off)'
+          : 'Hide self-view (hh)';
+        break;
+      case 'show-selfview':
+        label = 'Show self-view';
+        break;
+      case 'screen':
+        btn.innerHTML = icon(sharing ? 'screenOff' : 'screen');
+        btn.classList.toggle('active', sharing);
+        btn.hidden = !canShareScreen;
+        label = sharing ? 'Stop sharing screen' : 'Share screen';
+        break;
+      case 'popout':
+        btn.innerHTML = icon('popout');
+        btn.classList.toggle('active', !!document.pictureInPictureElement);
+        btn.hidden = !canPopout;
+        label = document.pictureInPictureElement ? 'Close floating video' : 'Float video over other windows';
+        break;
+      case 'invite':
+        btn.innerHTML = `${icon('link')}<span>Invite</span>`;
+        label = 'Invite people';
+        break;
+      case 'leave':
+        btn.innerHTML = icon('phone');
+        label = 'Leave call';
+        break;
+    }
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+  syncSelfViewBanner();
+}
+
+function syncSelfViewBanner() {
+  const banner = $('#selfViewBanner');
+  if (!banner) return;
+  const show = state.inCall && state.hideSelfView;
+  banner.hidden = !show;
+  if (!show) return;
+  const camActive = state.camOn && state.localStream.getVideoTracks().length > 0;
+  banner.classList.toggle('cam-live', camActive);
+  $('#selfViewText').textContent = camActive
+    ? 'Self-view hidden — gg'
+    : 'Self-view hidden — camera is off';
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (!btn || btn.disabled) return;
+  switch (btn.dataset.action) {
+    case 'mic':
+      return toggleMic();
+    case 'cam':
+      return toggleCam();
+    case 'flip':
+      return flipCamera();
+    case 'selfview':
+    case 'show-selfview':
+      return toggleSelfView();
+    case 'screen':
+      return state.screenStream ? stopScreenShare() : startScreenShare();
+    case 'popout':
+      return togglePopout();
+    case 'invite':
+      return copyInvite();
+    case 'leave':
+      return leaveRoom();
+  }
+});
+
+async function copyInvite() {
+  const url = new URL(location.href);
+  url.searchParams.set('room', state.room);
+  // On phones, open the native share sheet (WhatsApp, Messages, etc.).
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try {
+      await navigator.share({ title: 'Join my video call', url: url.toString() });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return; // user closed the sheet
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url.toString());
+    toast('Invite link copied');
+  } catch {
+    prompt('Copy this link:', url.toString());
+  }
+}
+
+let toastTimer;
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+
+function randomRoom() {
+  const words = ['sunny', 'blue', 'quiet', 'swift', 'bright', 'happy', 'calm', 'bold'];
+  const things = ['river', 'forest', 'harbor', 'meadow', 'canyon', 'island', 'garden', 'summit'];
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  return `${pick(words)}-${pick(things)}-${Math.floor(100 + Math.random() * 900)}`;
+}
+
+function boot() {
+  const params = new URLSearchParams(location.search);
+  $('#roomInput').value = params.get('room') || randomRoom();
+  try {
+    $('#nameInput').value = localStorage.getItem('vc-name') || '';
+  } catch {
+    /* storage unavailable */
+  }
+
+  $('#joinForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('#nameInput').value.trim();
+    const room = $('#roomInput').value.trim();
+    if (!name || !room) return;
+    try {
+      localStorage.setItem('vc-name', name);
+    } catch {
+      /* ignore */
+    }
+    $('#lobbyError').textContent = '';
+    $('#joinBtn').disabled = true;
+    try {
+      await mediaReady; // don't join until the camera/mic request has settled
+      await joinRoom(name, room);
+    } catch (err) {
+      $('#lobbyError').textContent = err.message;
+      $('#joinBtn').disabled = false;
+    }
+  });
+
+  new ResizeObserver(sizeGrid).observe($('#grid'));
+  navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+    await refreshCameraCount();
+    syncControls();
+  });
+  window.addEventListener('beforeunload', () => state.ws?.close());
+
+  syncControls();
+  mediaReady = startLocalMedia();
+}
+
+let mediaReady = Promise.resolve();
+
+boot();

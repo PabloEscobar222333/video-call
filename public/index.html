@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1115" />
+    <title>Meetup</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f8cff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11'/%3E%3Crect x='2' y='6' width='14' height='12' rx='2'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- Lobby: camera preview + join form -->
+    <main id="lobby" class="lobby">
+      <div class="lobby-card">
+        <div class="preview tile" id="previewTile">
+          <video id="previewVideo" autoplay playsinline muted></video>
+          <div class="preview-msg" id="previewMsg">Starting camera…</div>
+          <div class="preview-controls">
+            <button class="ctrl" data-action="mic" type="button"></button>
+            <button class="ctrl" data-action="cam" type="button"></button>
+            <button class="ctrl" data-action="flip" type="button"></button>
+          </div>
+        </div>
+
+        <form id="joinForm" class="join-form">
+          <h1>Meetup</h1>
+          <p class="muted">Video chat in your browser. Share the room name or link with anyone you want to talk to.</p>
+          <label>
+            <span>Your name</span>
+            <input id="nameInput" maxlength="40" autocomplete="nickname" required />
+          </label>
+          <label>
+            <span>Room</span>
+            <input id="roomInput" maxlength="64" autocapitalize="off" autocomplete="off" required />
+          </label>
+          <button class="primary" type="submit" id="joinBtn">Join room</button>
+          <p class="error" id="lobbyError" role="alert"></p>
+        </form>
+      </div>
+    </main>
+
+    <!-- In-call view -->
+    <section id="call" class="call" hidden>
+      <header class="topbar">
+        <div class="room-info">
+          <strong id="roomName"></strong>
+          <span class="muted" id="peopleCount"></span>
+        </div>
+        <button class="chip" data-action="invite" type="button"></button>
+      </header>
+
+      <div class="main" id="main">
+        <div class="stage" id="stage"></div>
+        <div class="grid" id="grid"></div>
+        <div class="pip-slot" id="pipSlot"></div>
+      </div>
+
+      <nav class="controls" aria-label="Call controls">
+        <button class="ctrl" data-action="mic" type="button"></button>
+        <button class="ctrl" data-action="cam" type="button"></button>
+        <button class="ctrl" data-action="flip" type="button"></button>
+        <button class="ctrl" data-action="selfview" type="button"></button>
+        <button class="ctrl" data-action="screen" type="button"></button>
+        <button class="ctrl" data-action="popout" type="button"></button>
+        <button class="ctrl leave" data-action="leave" type="button"></button>
+      </nav>
+    </section>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script src="app.js" type="module"></script>
+  </body>
+</html>
