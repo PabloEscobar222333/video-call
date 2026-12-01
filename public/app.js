@@ -455,11 +455,12 @@ async function joinRoom(name, room) {
           joined = true;
           state.myId = msg.id;
           enterCallView();
-          for (const p of msg.peers) createPeer(p.id, p.name);
+          // The newcomer starts every connection; people already here wait for its offer.
+          for (const p of msg.peers) createPeer(p.id, p.name, true);
           resolve();
           break;
         case 'peer-joined':
-          createPeer(msg.id, msg.name);
+          createPeer(msg.id, msg.name, false);
           toast(`${msg.name} joined`);
           break;
         case 'peer-left': {
@@ -505,7 +506,15 @@ function leaveRoom() {
 // Peer connections (perfect negotiation)
 // ---------------------------------------------------------------------------
 
-function createPeer(id, name) {
+// If a connection hasn't come up after this long, restart ICE instead of leaving a black tile.
+const CONNECT_TIMEOUT_MS = 8000;
+
+/**
+ * @param {boolean} initiator  true if we send the first offer. Only one side of each pair
+ *   offers first: when both did at once, Chrome sometimes stopped gathering ICE candidates
+ *   after the polite side rolled back, and the call stayed on "Connecting…" forever.
+ */
+function createPeer(id, name, initiator) {
   if (state.peers.has(id)) return state.peers.get(id);
 
   const pc = new RTCPeerConnection(state.rtcConfig);
@@ -517,6 +526,8 @@ function createPeer(id, name) {
     polite: state.myId > id, // deterministic: exactly one side of each pair is polite
     makingOffer: false,
     ignoreOffer: false,
+    canOffer: initiator,
+    watchdog: 0,
     camSenders: {},
     screenSenders: [],
     remoteStreams: new Map(),
@@ -536,16 +547,10 @@ function createPeer(id, name) {
   if (!peer.camSenders.video) pc.addTransceiver('video', { direction: 'recvonly' });
   addScreenTracks(peer);
 
-  pc.onnegotiationneeded = async () => {
-    try {
-      peer.makingOffer = true;
-      await pc.setLocalDescription();
-      sendSignal(id, { description: pc.localDescription });
-    } catch (err) {
-      console.error('Negotiation failed', err);
-    } finally {
-      peer.makingOffer = false;
-    }
+  // Until the other side's first offer has been answered, hold our own offers back
+  // (processSignal sends one afterwards if anything is still un-negotiated).
+  pc.onnegotiationneeded = () => {
+    if (peer.canOffer) negotiate(peer);
   };
 
   pc.onicecandidate = ({ candidate }) => {
@@ -565,13 +570,49 @@ function createPeer(id, name) {
   };
 
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed') pc.restartIce();
+    const s = pc.connectionState;
+    if (s === 'connected') clearTimeout(peer.watchdog);
+    else if (s === 'failed') restartConnection(peer);
+    else if (s === 'disconnected') watchConnection(peer);
     renderPeer(peer);
   };
 
+  watchConnection(peer);
   renderPeer(peer);
   updatePeopleCount();
   return peer;
+}
+
+async function negotiate(peer) {
+  const { pc } = peer;
+  if (pc.signalingState !== 'stable' || peer.makingOffer) return;
+  try {
+    peer.makingOffer = true;
+    await pc.setLocalDescription();
+    sendSignal(peer.id, { description: pc.localDescription });
+  } catch (err) {
+    console.error('Negotiation failed', err);
+  } finally {
+    peer.makingOffer = false;
+  }
+}
+
+/** Restart ICE if the connection isn't up within CONNECT_TIMEOUT_MS. */
+function watchConnection(peer) {
+  clearTimeout(peer.watchdog);
+  peer.watchdog = setTimeout(() => {
+    if (state.peers.get(peer.id) !== peer) return;
+    if (['connected', 'closed'].includes(peer.pc.connectionState)) return;
+    restartConnection(peer);
+  }, CONNECT_TIMEOUT_MS);
+}
+
+function restartConnection(peer) {
+  console.warn(`Connection to ${peer.name} is ${peer.pc.connectionState}; restarting ICE`);
+  peer.canOffer = true; // the other side's offer may never have arrived
+  peer.pc.restartIce(); // fires negotiationneeded with an ICE-restart offer
+  if (peer.pc.signalingState === 'stable') negotiate(peer);
+  watchConnection(peer);
 }
 
 function handleSignal(from, data) {
@@ -603,6 +644,12 @@ async function processSignal(peer, data) {
       await pc.setLocalDescription();
       sendSignal(peer.id, { description: pc.localDescription });
     }
+    if (!peer.canOffer) {
+      // First offer answered: from now on either side may renegotiate. Offer right away
+      // for anything their offer didn't cover (e.g. a screen share already running).
+      peer.canOffer = true;
+      if (pc.getTransceivers().some((t) => !t.mid && !t.stopped)) negotiate(peer);
+    }
     return;
   }
 
@@ -618,6 +665,7 @@ async function processSignal(peer, data) {
 function removePeer(id) {
   const peer = state.peers.get(id);
   if (!peer) return;
+  clearTimeout(peer.watchdog);
   peer.pc.close();
   state.peers.delete(id);
   removeTile(`${id}:cam`);
