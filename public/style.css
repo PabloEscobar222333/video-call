@@ -87,6 +87,18 @@ button {
   display: none;
 }
 
+.preview-msg {
+  align-content: center;
+  gap: 10px;
+}
+
+.preview-msg .retry {
+  pointer-events: auto;
+  justify-self: center;
+  color: inherit;
+  cursor: pointer;
+}
+
 .preview-controls {
   position: absolute;
   left: 0;

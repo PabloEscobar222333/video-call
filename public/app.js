@@ -86,10 +86,65 @@ const state = {
 // Local media
 // ---------------------------------------------------------------------------
 
-async function startLocalMedia() {
+// Built-in browsers of social apps often can't use the camera at all.
+const IN_APP_BROWSER = /FBAN|FBAV|FB_IAB|Instagram|Snapchat|musical_ly|TikTok|LinkedInApp|Line\/|Twitter|; wv\)/i.test(navigator.userAgent);
+const OPEN_IN_BROWSER = 'Open this link in Safari or Chrome. The app you opened it in doesn’t allow camera access.';
+
+/** Explain why getUserMedia failed, in words the person can act on. */
+function mediaErrorText(err) {
+  switch (err?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      if (IN_APP_BROWSER) return OPEN_IN_BROWSER;
+      return 'Camera and microphone permission was denied. Allow them for this site (the camera icon in the address bar, or your browser’s site settings), then tap Try again.';
+    case 'NotReadableError':
+    case 'AbortError':
+    case 'TrackStartError':
+      return 'Your camera or microphone is being used by another app or tab (Zoom, FaceTime…). Close it, then tap Try again.';
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+    case 'OverconstrainedError':
+      return 'No camera or microphone was found on this device.';
+    default:
+      return `Could not start camera or microphone (${err?.name || 'unknown error'}).`;
+  }
+}
+
+function showMediaProblem(text, canRetry) {
   const msg = $('#previewMsg');
+  msg.textContent = text;
+  if (canRetry) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip retry';
+    btn.textContent = 'Try again';
+    btn.addEventListener('click', () => {
+      msg.textContent = 'Starting camera…';
+      mediaReady = startLocalMedia();
+    });
+    msg.append(' ', btn);
+  }
+}
+
+async function startLocalMedia() {
+  // Start clean so "Try again" doesn't stack tracks.
+  for (const t of state.localStream.getTracks()) {
+    t.stop();
+    state.localStream.removeTrack(t);
+  }
+  state.camOn = true;
+  state.micOn = true;
+
   if (!navigator.mediaDevices?.getUserMedia) {
-    msg.textContent = 'Camera access needs HTTPS (or localhost). Open this page over https:// to use your camera.';
+    state.camOn = false;
+    state.micOn = false;
+    showMediaProblem(
+      IN_APP_BROWSER
+        ? OPEN_IN_BROWSER
+        : 'Camera access needs a secure (https://) page. Open the https:// link to use your camera.',
+      false,
+    );
+    syncControls();
     return;
   }
   try {
@@ -98,19 +153,19 @@ async function startLocalMedia() {
       audio: AUDIO_CONSTRAINTS,
     });
     stream.getTracks().forEach((t) => state.localStream.addTrack(t));
-    msg.textContent = '';
+    $('#previewMsg').textContent = '';
   } catch (err) {
     console.warn('Camera+mic failed, trying mic only', err);
     try {
       const audio = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
       audio.getTracks().forEach((t) => state.localStream.addTrack(t));
       state.camOn = false;
-      msg.textContent = 'No camera available — joining with audio only.';
+      showMediaProblem(`Joining with audio only. ${mediaErrorText(err)}`, err.name !== 'NotFoundError');
     } catch (err2) {
       console.warn('Mic failed too', err2);
       state.camOn = false;
       state.micOn = false;
-      msg.textContent = 'Camera and microphone are blocked. You can still join to watch and listen.';
+      showMediaProblem(`${mediaErrorText(err2)} You can still join to watch and listen.`, true);
     }
   }
   const vt = state.localStream.getVideoTracks()[0];
