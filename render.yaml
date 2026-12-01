@@ -1,0 +1,11 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# One Node web service that serves the page and runs the WebSocket signaling server.
+services:
+  - type: web
+    name: video-call
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /config
+    autoDeploy: true # redeploy on every push to main

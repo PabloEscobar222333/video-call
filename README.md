@@ -47,7 +47,11 @@ Then open `https://<your-laptop-ip>:3000` on the phone and accept the certificat
 
 ## Deploying
 
-Run `npm start` on any Node 18+ host behind HTTPS (Render, Fly.io, Railway, a VPS with Caddy or nginx, and so on). The WebSocket runs on the same port at `/ws`.
+**Render (one click):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/PabloEscobar222333/video-call)
+
+The repo includes a `render.yaml` Blueprint (a free Node web service with `npm install` / `npm start`). Render gives you an `https://….onrender.com` URL, so cameras work on phones too. On the free plan the service sleeps after about 15 minutes idle and takes roughly 30 seconds to wake on the next visit. To add a TURN server, set the `TURN_*` variables below under the service's **Environment** tab.
+
+**Anywhere else:** run `npm start` on any Node 18+ host behind HTTPS (Render, Fly.io, Railway, a VPS with Caddy or nginx, and so on). The WebSocket runs on the same port at `/ws`.
 
 For calls between strict networks (corporate firewalls, some mobile carriers), add a TURN server. STUN alone won't connect every pair of networks:
 
