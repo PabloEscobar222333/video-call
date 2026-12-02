@@ -790,7 +790,10 @@ function removePeer(id) {
 // than a pixel scale so Fit/Fill stay exact when tiles resize or a phone rotates.
 
 const ZOOM_MAX = 2;
-const SELF_ZOOM_STORAGE = 'vc-self-zoom';
+/** Cameras start a little closer than "fill" so faces read better. */
+const DEFAULT_CAMERA_ZOOM = 1.2;
+// v2: the default changed, so earlier saved self-view settings are not reused.
+const SELF_ZOOM_STORAGE = 'vc-self-zoom-v2';
 /** zoom key -> level. Your preview and your in-call tile share the key 'self'. */
 const zoomLevels = new Map();
 /** @type {Set<{el: HTMLElement, video: HTMLVideoElement, zk: string, fallback: number, btn: HTMLButtonElement, pinchedAt: number}>} */
@@ -882,7 +885,8 @@ function addZoom(el, video, key, fallback) {
 
   btn.addEventListener('click', (e) => {
     e.stopPropagation(); // don't also move the tile to the stage
-    setZoom(t.zk, getZoom(t) >= 1 ? 0 : 1);
+    // Toggle between the whole picture and this tile's default zoom.
+    setZoom(t.zk, getZoom(t) >= 1 ? 0 : Math.max(t.fallback, 1));
   });
 
   const zoomBy = (factor) => {
@@ -1021,8 +1025,8 @@ function upsertTile(key, opts) {
       layout();
     });
     tile = { el, video: el.querySelector('video') };
-    // Cameras start filled (as before); shared screens start showing the whole screen.
-    addZoom(el, tile.video, key, opts.screen ? 0 : 1);
+    // Cameras start slightly zoomed in; shared screens start showing the whole screen.
+    addZoom(el, tile.video, key, opts.screen ? 0 : DEFAULT_CAMERA_ZOOM);
     state.tiles.set(key, tile);
   }
 
@@ -1366,7 +1370,7 @@ function boot() {
     }
   });
 
-  addZoom($('#previewTile'), $('#previewVideo'), 'preview', 1);
+  addZoom($('#previewTile'), $('#previewVideo'), 'preview', DEFAULT_CAMERA_ZOOM);
   $('#rejoinBtn').addEventListener('click', rejoin);
   $('#homeBtn').addEventListener('click', goHome);
   new ResizeObserver(sizeGrid).observe($('#grid'));
