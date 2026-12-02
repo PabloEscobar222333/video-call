@@ -12,7 +12,17 @@
 
 const $ = (sel) => document.querySelector(sel);
 
-const VIDEO_CONSTRAINTS = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+// Ask for Full HD: the browser picks the closest the camera supports, so a 720p webcam
+// gives 720p and a 1080p/4K camera gives 1080p. Not higher on purpose: every person
+// encodes a separate stream per other person (mesh), and 4K x3 would overheat phones and
+// need far more upload bandwidth than almost anyone has.
+const VIDEO_CONSTRAINTS = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+
+// Sending quality. Chrome's defaults cap camera video around 2.5 Mbps and start at
+// ~300 kbps, which keeps the first seconds of a call blurry.
+const CAMERA_MAX_BITRATE = 4_500_000; // enough for crisp 1080p30
+const SCREEN_MAX_BITRATE = 3_000_000;
+const START_BITRATE_KBPS = 1500;
 const AUDIO_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 const ICONS = {
@@ -544,6 +554,11 @@ function createPeer(id, name, initiator) {
     if (candidate) sendSignal(id, { candidate });
   };
 
+  // Encoding parameters only take effect once a sender is negotiated, so re-apply after each negotiation.
+  pc.onsignalingstatechange = () => {
+    if (pc.signalingState === 'stable') tuneSenders(peer);
+  };
+
   pc.ontrack = ({ track, streams }) => {
     const stream = streams[0];
     if (!stream) return;
@@ -568,6 +583,52 @@ function createPeer(id, name, initiator) {
   renderPeer(peer);
   updatePeopleCount();
   return peer;
+}
+
+/** Let video use the full resolution and a higher bitrate (the browser still backs off on slow networks). */
+function tuneSenders(peer) {
+  const video = [
+    [peer.camSenders.video, CAMERA_MAX_BITRATE],
+    ...peer.screenSenders.filter((s) => s.track?.kind === 'video').map((s) => [s, SCREEN_MAX_BITRATE]),
+  ];
+  for (const [sender, maxBitrate] of video) {
+    if (!sender) continue;
+    const params = sender.getParameters();
+    const enc = params.encodings?.[0];
+    if (!enc || (enc.maxBitrate === maxBitrate && enc.scaleResolutionDownBy === 1)) continue;
+    enc.maxBitrate = maxBitrate;
+    enc.scaleResolutionDownBy = 1;
+    sender.setParameters(params).catch((err) => console.warn('Could not set video quality', err));
+  }
+}
+
+/**
+ * Ask the other side to start sending at START_BITRATE_KBPS instead of Chrome's ~300 kbps,
+ * so video is sharp within a few seconds. Applied to the *remote* description because the
+ * sender reads these hints from what the receiver declared. Ignored by non-Chromium browsers.
+ */
+function withStartBitrate(sdp) {
+  return sdp
+    .split(/(?=\r\nm=)/)
+    .map((section) => {
+      if (!section.startsWith('\r\nm=video')) return section;
+      const codecs = [...section.matchAll(/a=rtpmap:(\d+) (?!rtx|red|ulpfec|flexfec)[\w-]+\//gi)].map((m) => m[1]);
+      for (const pt of codecs) {
+        const fmtp = new RegExp(`a=fmtp:${pt} [^\\r\\n]*`);
+        if (fmtp.test(section)) {
+          section = section.replace(fmtp, (line) =>
+            line.includes('x-google-start-bitrate') ? line : `${line};x-google-start-bitrate=${START_BITRATE_KBPS}`,
+          );
+        } else {
+          section = section.replace(
+            new RegExp(`a=rtpmap:${pt} [^\\r\\n]*`),
+            (line) => `${line}\r\na=fmtp:${pt} x-google-start-bitrate=${START_BITRATE_KBPS}`,
+          );
+        }
+      }
+      return section;
+    })
+    .join('');
 }
 
 async function negotiate(peer) {
@@ -621,7 +682,7 @@ async function processSignal(peer, data) {
   }
 
   if (data.description) {
-    const description = data.description;
+    const description = { type: data.description.type, sdp: withStartBitrate(data.description.sdp) };
     const offerCollision = description.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
     peer.ignoreOffer = !peer.polite && offerCollision;
     if (peer.ignoreOffer) return;
