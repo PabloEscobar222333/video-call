@@ -19,9 +19,6 @@ const ICONS = {
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
   micOff:
     '<path d="m2 2 20 20"/><path d="M18.9 13.5A7 7 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.3V5a3 3 0 0 0-5.7-1.3"/><path d="M9 9v3a3 3 0 0 0 5.1 2.1"/><path d="M12 19v3"/>',
-  cam: '<path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
-  camOff:
-    '<path d="m2 2 20 20"/><path d="M10.7 6H14a2 2 0 0 1 2 2v3.3l1 1L22 9v7"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/>',
   flip: '<path d="M20 7h-3.5l-2-3h-5l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/><path d="M9 13.5a3 3 0 0 1 5.4-1.8"/><path d="M14.5 10v1.9h-1.9"/><path d="M15 13.5a3 3 0 0 1-5.4 1.8"/><path d="M9.5 17v-1.9h1.9"/>',
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
   eyeOff:
@@ -297,16 +294,6 @@ function toggleMic() {
   afterLocalStateChange();
 }
 
-function toggleCam() {
-  const track = state.localStream.getVideoTracks()[0];
-  if (!track) return toast('No camera available');
-  state.camOn = !state.camOn;
-  track.enabled = state.camOn;
-  if (state.inCall && state.hideSelfView && state.camOn) {
-    toast('Camera is on and visible to others (self-view is hidden)');
-  }
-  afterLocalStateChange();
-}
 
 function toggleSelfView() {
   state.hideSelfView = !state.hideSelfView;
@@ -938,12 +925,6 @@ function syncControls() {
         btn.disabled = !hasMic;
         label = state.micOn ? 'Mute microphone' : 'Unmute microphone';
         break;
-      case 'cam':
-        btn.innerHTML = icon(state.camOn ? 'cam' : 'camOff');
-        btn.classList.toggle('off', !state.camOn);
-        btn.disabled = !hasCam;
-        label = state.camOn ? 'Turn camera off' : 'Turn camera on';
-        break;
       case 'flip':
         btn.innerHTML = icon('flip');
         btn.hidden = state.cameraCount < 2;
@@ -1008,8 +989,6 @@ document.addEventListener('click', (e) => {
   switch (btn.dataset.action) {
     case 'mic':
       return toggleMic();
-    case 'cam':
-      return toggleCam();
     case 'flip':
       return flipCamera();
     case 'selfview':
