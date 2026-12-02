@@ -60,6 +60,7 @@ const state = {
   name: '',
   room: '',
   inCall: false,
+  callStartedAt: 0,
   rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
   localStream: new MediaStream(), // camera + mic (stream object stays the same across camera flips)
   screenStream: null,
@@ -444,10 +445,7 @@ async function joinRoom(name, room) {
     };
     ws.onclose = () => {
       if (!joined) return reject(new Error('Connection closed'));
-      if (state.inCall) {
-        toast('Disconnected from server');
-        leaveRoom();
-      }
+      if (state.inCall) leaveRoom({ disconnected: true });
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
@@ -483,7 +481,9 @@ async function joinRoom(name, room) {
   });
 }
 
-function leaveRoom() {
+/** End the call: hang up on everyone, turn the camera and mic off, and show "Call ended". */
+function leaveRoom({ disconnected = false } = {}) {
+  if (!state.inCall) return;
   state.inCall = false;
   state.hideSelfView = false;
   releaseWakeLock();
@@ -496,11 +496,67 @@ function leaveRoom() {
   }
   for (const key of [...state.tiles.keys()]) removeTile(key);
   if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  stopLocalMedia();
+
+  const duration = formatDuration(Date.now() - state.callStartedAt);
+  $('#endedTitle').textContent = disconnected ? 'Disconnected' : 'Call ended';
+  $('#endedInfo').textContent = disconnected
+    ? `You lost connection to ${state.room} after ${duration}. Check your internet and rejoin.`
+    : `You left ${state.room} · ${duration}`;
+  $('#endedError').textContent = '';
+  $('#rejoinBtn').disabled = false;
   $('#call').hidden = true;
+  $('#ended').hidden = false;
+  syncControls();
+  $('#rejoinBtn').focus();
+}
+
+/** Release the camera and mic so the camera light goes off. */
+function stopLocalMedia() {
+  for (const t of state.localStream.getTracks()) {
+    t.stop();
+    state.localStream.removeTrack(t);
+  }
+  $('#previewVideo').srcObject = null;
+}
+
+function formatDuration(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const pad = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}
+
+/** "Rejoin": turn the camera back on and go straight back into the same room. */
+async function rejoin() {
+  const btn = $('#rejoinBtn');
+  btn.disabled = true;
+  $('#endedError').textContent = '';
+  try {
+    mediaReady = startLocalMedia();
+    await mediaReady;
+    await joinRoom(state.name, state.room);
+    $('#ended').hidden = true;
+  } catch (err) {
+    $('#endedError').textContent = err.message;
+    btn.disabled = false;
+  }
+}
+
+/** "Back to home": the lobby with the camera preview on, ready for a new room. */
+function goHome() {
+  $('#ended').hidden = true;
   $('#lobby').hidden = false;
   $('#joinBtn').disabled = false;
-  syncControls();
-  attachPreview();
+  $('#lobbyError').textContent = '';
+  $('#roomInput').value = randomRoom();
+  const url = new URL(location.href);
+  url.searchParams.delete('room');
+  history.replaceState(null, '', url);
+  $('#previewMsg').textContent = 'Starting camera…';
+  mediaReady = startLocalMedia();
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,8 +1157,10 @@ document.addEventListener('visibilitychange', () => {
 
 function enterCallView() {
   state.inCall = true;
+  state.callStartedAt = Date.now();
   requestWakeLock();
   $('#lobby').hidden = true;
+  $('#ended').hidden = true;
   $('#call').hidden = false;
   $('#roomName').textContent = state.room;
   const url = new URL(location.href);
@@ -1309,6 +1367,8 @@ function boot() {
   });
 
   addZoom($('#previewTile'), $('#previewVideo'), 'preview', 1);
+  $('#rejoinBtn').addEventListener('click', rejoin);
+  $('#homeBtn').addEventListener('click', goHome);
   new ResizeObserver(sizeGrid).observe($('#grid'));
   navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
     await refreshCameraCount();
