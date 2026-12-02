@@ -6,6 +6,7 @@ Realtime video chat built on WebRTC. Features:
 - **Front/back camera switch** on phones. On laptops with several cameras, the same button cycles through them. The call keeps going while you switch.
 - **Screen sharing while your camera stays on.** The screen is sent as a second video stream, so others see your screen on the main stage and your camera in the side strip.
 - **Pop-out video** (picture-in-picture): keep the other person's video floating on top while you present another window.
+- **Zoom each video yourself:** every tile, including your own and the lobby preview, has a Fit/Fill button (show the whole picture or fill the tile). Pinch on a phone, or Ctrl/⌘ + scroll on a computer, to zoom in up to 2× fill. Zoom only changes your own view, never what others see. Your self-view zoom is remembered.
 - The camera stays on for the whole call (there is no camera-off button). Mute and connection status are shown to everyone, plus an invite link.
 - **Works on phones:** portrait and landscape layouts (in landscape the controls move to a side column). A fullscreen button on shared screens, which also turns Android to landscape. The Invite button opens the phone's share sheet. The screen stays awake during a call.
 

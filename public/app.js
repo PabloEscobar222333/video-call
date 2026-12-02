@@ -40,6 +40,10 @@ const ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   phone:
     '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z"/>',
+  shrink:
+    '<path d="m15 15 6 6m-6-6v4.8m0-4.8h4.8"/><path d="M9 19.8V15m0 0H4.2M9 15l-6 6"/><path d="M15 4.2V9m0 0h4.8M15 9l6-6"/><path d="M9 4.2V9m0 0H4.2M9 9 3 3"/>',
+  expand:
+    '<path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8"/><path d="M3 16.2V21m0 0h4.8M3 21l6-6"/><path d="M21 7.8V3m0 0h-4.8M21 3l-6 6"/><path d="M3 7.8V3m0 0h4.8M3 3l6 6"/>',
 };
 
 function icon(name) {
@@ -722,6 +726,170 @@ function removePeer(id) {
 }
 
 // ---------------------------------------------------------------------------
+// Per-tile zoom (only changes how *you* see a tile; what is sent is untouched)
+// ---------------------------------------------------------------------------
+//
+// Zoom level z: 0 = whole picture (fit, nothing cropped), 1 = fill the tile (cropped, the
+// old default), up to ZOOM_MAX = that many times "fill". It is stored as a level rather
+// than a pixel scale so Fit/Fill stay exact when tiles resize or a phone rotates.
+
+const ZOOM_MAX = 2;
+const SELF_ZOOM_STORAGE = 'vc-self-zoom';
+/** zoom key -> level. Your preview and your in-call tile share the key 'self'. */
+const zoomLevels = new Map();
+/** @type {Set<{el: HTMLElement, video: HTMLVideoElement, zk: string, fallback: number, btn: HTMLButtonElement, pinchedAt: number}>} */
+const zoomTargets = new Set();
+const zoomResize = new ResizeObserver((entries) => {
+  for (const { target } of entries) if (target._zoom) applyZoom(target._zoom);
+});
+
+function zoomKeyFor(key) {
+  return key === 'preview' || key === 'local:cam' ? 'self' : key;
+}
+
+function getZoom(t) {
+  if (zoomLevels.has(t.zk)) return zoomLevels.get(t.zk);
+  if (t.zk === 'self') {
+    try {
+      const saved = parseFloat(localStorage.getItem(SELF_ZOOM_STORAGE) ?? '');
+      if (Number.isFinite(saved)) return saved;
+    } catch {
+      /* storage unavailable */
+    }
+  }
+  return t.fallback;
+}
+
+function setZoom(zk, z) {
+  zoomLevels.set(zk, z);
+  if (zk === 'self') {
+    try {
+      localStorage.setItem(SELF_ZOOM_STORAGE, String(z));
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const t of zoomTargets) if (t.zk === zk) applyZoom(t);
+}
+
+/** How much bigger "fill" is than "fit" for this tile and video, or null before the video has a size. */
+function coverRatio(t) {
+  const w = t.el.clientWidth;
+  const h = t.el.clientHeight;
+  const vw = t.video.videoWidth;
+  const vh = t.video.videoHeight;
+  if (!w || !h || !vw || !vh) return null;
+  const tile = w / h;
+  const vid = vw / vh;
+  return Math.max(tile / vid, vid / tile);
+}
+
+function levelToScale(z, cover) {
+  return z <= 1 ? 1 + (cover - 1) * z : cover * z;
+}
+
+function scaleToLevel(scale, cover) {
+  if (cover - 1 < 0.01) return scale; // same shape: fit and fill are identical
+  return scale <= cover ? (scale - 1) / (cover - 1) : scale / cover;
+}
+
+function applyZoom(t) {
+  const z = getZoom(t);
+  const cover = coverRatio(t);
+  if (cover == null) {
+    // Size unknown yet: approximate with object-fit until the first frame arrives.
+    t.video.style.objectFit = z >= 1 ? 'cover' : 'contain';
+    t.el.style.setProperty('--zoom', '1');
+  } else {
+    t.video.style.objectFit = 'contain';
+    t.el.style.setProperty('--zoom', levelToScale(z, cover).toFixed(4));
+  }
+  const filled = z >= 1;
+  t.btn.innerHTML = icon(filled ? 'shrink' : 'expand');
+  const label = filled ? 'Zoom out: show the whole picture' : 'Zoom in: fill the tile';
+  t.btn.title = label;
+  t.btn.setAttribute('aria-label', label);
+}
+
+/** Pinch (touch), Ctrl/⌘ + scroll or trackpad pinch (desktop), and a Fit/Fill button. */
+function addZoom(el, video, key, fallback) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'zoom';
+  el.append(btn);
+  const t = { el, video, zk: zoomKeyFor(key), fallback, btn, pinchedAt: 0 };
+  el._zoom = t;
+  zoomTargets.add(t);
+  zoomResize.observe(el);
+  video.addEventListener('loadedmetadata', () => applyZoom(t));
+  video.addEventListener('resize', () => applyZoom(t)); // camera flip / phone rotation changes the shape
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation(); // don't also move the tile to the stage
+    setZoom(t.zk, getZoom(t) >= 1 ? 0 : 1);
+  });
+
+  const zoomBy = (factor) => {
+    const cover = coverRatio(t);
+    if (cover == null) return;
+    const scale = Math.min(Math.max(levelToScale(getZoom(t), cover) * factor, 1), cover * ZOOM_MAX);
+    setZoom(t.zk, scaleToLevel(scale, cover));
+  };
+
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return; // plain scrolling keeps working
+      e.preventDefault(); // stop the browser zooming the whole page
+      zoomBy(Math.exp(-e.deltaY * 0.01));
+    },
+    { passive: false },
+  );
+
+  const pointers = new Map();
+  let pinch = null;
+  const distance = () => {
+    const [a, b] = [...pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) pinch = { dist: distance() };
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinch || pointers.size !== 2) return;
+    const d = distance();
+    zoomBy(d / pinch.dist);
+    pinch.dist = d;
+    t.pinchedAt = Date.now();
+  });
+  const lift = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+  };
+  el.addEventListener('pointerup', lift);
+  el.addEventListener('pointercancel', lift);
+
+  applyZoom(t);
+}
+
+function removeZoom(el) {
+  const t = el._zoom;
+  if (!t) return;
+  zoomTargets.delete(t);
+  zoomResize.unobserve(el);
+  if (t.zk !== 'self') zoomLevels.delete(t.zk);
+}
+
+/** True right after a pinch, so lifting the fingers doesn't count as a tap on the tile. */
+function justPinched(el) {
+  return Date.now() - (el._zoom?.pinchedAt ?? 0) < 400;
+}
+
+// ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
 
@@ -792,10 +960,13 @@ function upsertTile(key, opts) {
       toggleFullscreen(el);
     });
     el.addEventListener('click', () => {
+      if (justPinched(el)) return;
       state.featuredKey = state.featuredKey === key ? null : key;
       layout();
     });
     tile = { el, video: el.querySelector('video') };
+    // Cameras start filled (as before); shared screens start showing the whole screen.
+    addZoom(el, tile.video, key, opts.screen ? 0 : 1);
     state.tiles.set(key, tile);
   }
 
@@ -821,6 +992,7 @@ function upsertTile(key, opts) {
 function removeTile(key) {
   const tile = state.tiles.get(key);
   if (!tile) return;
+  removeZoom(tile.el);
   tile.video.srcObject = null;
   tile.el.remove();
   state.tiles.delete(key);
@@ -1136,6 +1308,7 @@ function boot() {
     }
   });
 
+  addZoom($('#previewTile'), $('#previewVideo'), 'preview', 1);
   new ResizeObserver(sizeGrid).observe($('#grid'));
   navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
     await refreshCameraCount();
