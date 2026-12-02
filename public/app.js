@@ -792,6 +792,8 @@ function removePeer(id) {
 const ZOOM_MAX = 2;
 /** Cameras start a little closer than "fill" so faces read better. */
 const DEFAULT_CAMERA_ZOOM = 1.2;
+/** Your own picture in the small corner frame (1:1 calls) starts closer still. */
+const PIP_DEFAULT_ZOOM = 1.5;
 // v2: the default changed, so earlier saved self-view settings are not reused.
 const SELF_ZOOM_STORAGE = 'vc-self-zoom-v2';
 /** zoom key -> level. Your preview and your in-call tile share the key 'self'. */
@@ -816,6 +818,12 @@ function getZoom(t) {
       /* storage unavailable */
     }
   }
+  return defaultZoom(t);
+}
+
+/** Default level for a tile that hasn't been zoomed by hand: depends on where it is shown. */
+function defaultZoom(t) {
+  if (t.fallback >= 1 && t.el.parentElement?.id === 'pipSlot') return PIP_DEFAULT_ZOOM;
   return t.fallback;
 }
 
@@ -886,7 +894,7 @@ function addZoom(el, video, key, fallback) {
   btn.addEventListener('click', (e) => {
     e.stopPropagation(); // don't also move the tile to the stage
     // Toggle between the whole picture and this tile's default zoom.
-    setZoom(t.zk, getZoom(t) >= 1 ? 0 : Math.max(t.fallback, 1));
+    setZoom(t.zk, getZoom(t) >= 1 ? 0 : Math.max(defaultZoom(t), 1));
   });
 
   const zoomBy = (factor) => {
@@ -1088,6 +1096,7 @@ document.addEventListener('fullscreenchange', () => {
 function place(el, parent) {
   if (el.parentElement === parent) return;
   parent.appendChild(el);
+  if (el._zoom) applyZoom(el._zoom); // the default zoom depends on where the tile is shown
   const v = el.querySelector('video');
   if (v?.srcObject) v.play().catch(() => {}); // moving a <video> in the DOM can pause it
 }
