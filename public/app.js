@@ -789,13 +789,13 @@ function removePeer(id) {
 // old default), up to ZOOM_MAX = that many times "fill". It is stored as a level rather
 // than a pixel scale so Fit/Fill stay exact when tiles resize or a phone rotates.
 
-const ZOOM_MAX = 2;
+const ZOOM_MAX = 4;
 /** Cameras start a little closer than "fill" so faces read better. */
 const DEFAULT_CAMERA_ZOOM = 1.2;
 /** Your own picture in the small corner frame (1:1 calls) starts closer still. */
-const PIP_DEFAULT_ZOOM = 1.5;
-// v2: the default changed, so earlier saved self-view settings are not reused.
-const SELF_ZOOM_STORAGE = 'vc-self-zoom-v2';
+const PIP_DEFAULT_ZOOM = 3;
+// v3: the default changed, so earlier saved self-view settings are not reused.
+const SELF_ZOOM_STORAGE = 'vc-self-zoom-v3';
 /** zoom key -> level. Your preview and your in-call tile share the key 'self'. */
 const zoomLevels = new Map();
 /** @type {Set<{el: HTMLElement, video: HTMLVideoElement, zk: string, fallback: number, btn: HTMLButtonElement, pinchedAt: number}>} */
