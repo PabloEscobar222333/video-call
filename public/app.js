@@ -545,20 +545,6 @@ async function rejoin() {
   }
 }
 
-/** "Back to home": the lobby with the camera preview on, ready for a new room. */
-function goHome() {
-  $('#ended').hidden = true;
-  $('#lobby').hidden = false;
-  $('#joinBtn').disabled = false;
-  $('#lobbyError').textContent = '';
-  $('#roomInput').value = randomRoom();
-  const url = new URL(location.href);
-  url.searchParams.delete('room');
-  history.replaceState(null, '', url);
-  $('#previewMsg').textContent = 'Starting camera…';
-  mediaReady = startLocalMedia();
-}
-
 // ---------------------------------------------------------------------------
 // Peer connections (perfect negotiation)
 // ---------------------------------------------------------------------------
@@ -1381,7 +1367,6 @@ function boot() {
 
   addZoom($('#previewTile'), $('#previewVideo'), 'preview', DEFAULT_CAMERA_ZOOM);
   $('#rejoinBtn').addEventListener('click', rejoin);
-  $('#homeBtn').addEventListener('click', goHome);
   new ResizeObserver(sizeGrid).observe($('#grid'));
   navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
     await refreshCameraCount();
