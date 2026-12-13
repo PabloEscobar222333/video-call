@@ -417,6 +417,7 @@ function localMeta() {
     video: state.camOn && state.localStream.getVideoTracks().length > 0,
     camStreamId: state.localStream.id,
     screenStreamId: state.screenStream?.id ?? null,
+    away: isAway(),
   };
 }
 
@@ -997,7 +998,7 @@ function renderPeer(peer) {
     null;
 
   const conn = peer.pc.connectionState;
-  const status = conn === 'connected' ? '' : conn === 'failed' ? 'Reconnecting…' : conn === 'disconnected' ? 'Connection unstable' : 'Connecting…';
+  const status = conn === 'connected' ? (peer.meta.away ? 'Away' : '') : conn === 'failed' ? 'Reconnecting…' : conn === 'disconnected' ? 'Connection unstable' : 'Connecting…';
 
   upsertTile(`${peer.id}:cam`, {
     stream: camStream,
@@ -1006,6 +1007,7 @@ function renderPeer(peer) {
     videoOff: !peer.meta.video || !camStream?.getVideoTracks().length,
     micOff: !peer.meta.audio,
     status,
+    away: !!peer.meta.away,
   });
 
   if (screenStream) {
@@ -1077,6 +1079,7 @@ function upsertTile(key, opts) {
   el.querySelector('.name').textContent = opts.label;
   el.querySelector('.avatar span').textContent = initialsOf(opts.initials ?? opts.label);
   el.querySelector('.status').textContent = opts.status ?? '';
+  setFrozen(tile, !!opts.away);
 
   // A newly started remote screen share takes the stage automatically.
   if (isNew && opts.screen && !key.startsWith('local:')) state.featuredKey = key;
@@ -1193,6 +1196,103 @@ function releaseWakeLock() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') requestWakeLock();
 });
+
+// ---------------------------------------------------------------------------
+// Stepping away (e.g. switching to WhatsApp on a phone)
+// ---------------------------------------------------------------------------
+//
+// Phones stop a web page's camera while the browser is in the background, and no web page
+// can prevent that. So tell the others we're away (they keep our last picture on screen,
+// marked "Away", instead of a black tile) and get the camera and mic going again on return.
+
+const IS_PHONE = matchMedia('(pointer: coarse)').matches;
+
+function isAway() {
+  // On a computer the camera keeps running in a background tab, so that isn't "away".
+  return state.inCall && IS_PHONE && document.visibilityState === 'hidden';
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (!state.inCall) return;
+  if (document.visibilityState === 'visible') await reviveLocalTracks();
+  broadcastMeta();
+});
+
+/** Replace a camera or mic track the phone shut down while we were in another app. */
+async function reviveLocalTracks() {
+  if (state.flipping) return;
+  let changed = false;
+  for (const old of state.localStream.getTracks()) {
+    if (old.readyState !== 'ended') continue;
+    const { kind } = old;
+    let track;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia(
+        kind === 'video'
+          ? { video: { ...VIDEO_CONSTRAINTS, facingMode: state.facingMode ?? 'user' } }
+          : { audio: AUDIO_CONSTRAINTS },
+      );
+      track = s.getTracks()[0];
+    } catch (err) {
+      console.warn(`Could not restart the ${kind === 'video' ? 'camera' : 'microphone'}`, err);
+      continue;
+    }
+    if (!state.inCall) {
+      track.stop(); // they hung up while we were waiting
+      return;
+    }
+    track.enabled = kind === 'video' ? state.camOn : state.micOn;
+    state.localStream.removeTrack(old);
+    state.localStream.addTrack(track);
+    changed = true;
+    await Promise.all(
+      [...state.peers.values()].map((peer) =>
+        peer.camSenders[kind]?.replaceTrack(track).catch((e) => console.warn('replaceTrack failed', e)),
+      ),
+    );
+  }
+  if (changed) refreshLocalVideos();
+}
+
+/** Keep someone's last picture on their tile (instead of black) while they're away. */
+function setFrozen(tile, frozen) {
+  const { el, video } = tile;
+  if (!frozen) {
+    tile.freeze?.remove();
+    tile.freeze = null;
+    el.classList.remove('away', 'away-blank');
+    return;
+  }
+  if (el.classList.contains('away')) return;
+  el.classList.add('away');
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  const canvas = document.createElement('canvas');
+  if (w && h) {
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+  }
+  if (!w || !h || looksBlack(canvas)) {
+    el.classList.add('away-blank'); // no usable picture: show their initials instead
+    return;
+  }
+  canvas.className = 'freeze';
+  video.after(canvas);
+  tile.freeze = canvas;
+}
+
+function looksBlack(canvas) {
+  const probe = document.createElement('canvas');
+  probe.width = 16;
+  probe.height = 9;
+  const ctx = probe.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0, 16, 9);
+  const px = ctx.getImageData(0, 0, 16, 9).data;
+  let sum = 0;
+  for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+  return sum / (px.length / 4) / 3 < 8;
+}
 
 function enterCallView() {
   state.inCall = true;
