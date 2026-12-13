@@ -418,6 +418,8 @@ function localMeta() {
     camStreamId: state.localStream.id,
     screenStreamId: state.screenStream?.id ?? null,
     away: isAway(),
+    // Rata Touille: others may switch our camera only if there's another camera to switch to.
+    canFlip: state.camOn && state.cameraCount > 1 && state.localStream.getVideoTracks().length > 0,
   };
 }
 
@@ -745,6 +747,11 @@ function handleSignal(from, data) {
 async function processSignal(peer, data) {
   const { pc } = peer;
 
+  if (data.kind === 'rata-touille') {
+    await rataTouilleFrom(peer);
+    return;
+  }
+
   if (data.kind === 'meta') {
     const oldScreen = peer.meta.screenStreamId;
     peer.meta = { ...peer.meta, ...data };
@@ -1008,6 +1015,7 @@ function renderPeer(peer) {
     micOff: !peer.meta.audio,
     status,
     away: !!peer.meta.away,
+    canRata: !!peer.meta.canFlip && !peer.meta.away,
   });
 
   if (screenStream) {
@@ -1050,7 +1058,12 @@ function upsertTile(key, opts) {
       <div class="avatar"><span></span></div>
       <div class="status"></div>
       <button class="fs" type="button" aria-label="Full screen" title="Full screen">${icon('fullscreen')}</button>
+      <button class="rata" type="button" aria-label="Rata Touille: switch their camera" title="Rata Touille: switch their camera">${icon('flip')}</button>
       <div class="label">${icon('micOff')}<span class="name"></span></div>`;
+    el.querySelector('.rata').addEventListener('click', (e) => {
+      e.stopPropagation(); // don't also move the tile to the stage
+      rataTouille(key.split(':')[0]);
+    });
     el.querySelector('.fs').addEventListener('click', (e) => {
       e.stopPropagation();
       toggleFullscreen(el);
@@ -1076,6 +1089,7 @@ function upsertTile(key, opts) {
   el.classList.toggle('mirrored', !!opts.mirrored);
   el.classList.toggle('video-off', !!opts.videoOff);
   el.classList.toggle('mic-off', !!opts.micOff);
+  el.classList.toggle('can-rata', !!opts.canRata);
   el.querySelector('.name').textContent = opts.label;
   el.querySelector('.avatar span').textContent = initialsOf(opts.initials ?? opts.label);
   el.querySelector('.status').textContent = opts.status ?? '';
@@ -1196,6 +1210,33 @@ function releaseWakeLock() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') requestWakeLock();
 });
+
+// ---------------------------------------------------------------------------
+// Rata Touille: switch someone else's camera between front and back
+// ---------------------------------------------------------------------------
+//
+// Everyone is told about this in the lobby before joining. A phone can only run one camera
+// at a time, so the switched camera is what everyone sees, including the person's own
+// self-view, and they're told who switched it so they can switch back.
+
+function rataTouille(peerId) {
+  const peer = state.peers.get(peerId);
+  if (!peer?.meta.canFlip) return;
+  sendSignal(peerId, { kind: 'rata-touille' });
+  toast(`Switching ${peer.name}'s camera…`);
+}
+
+let lastRataAt = 0;
+
+async function rataTouilleFrom(peer) {
+  const hasCam = state.localStream.getVideoTracks().length > 0;
+  if (!state.inCall || !state.camOn || !hasCam || state.cameraCount < 2 || state.flipping) return;
+  if (Date.now() - lastRataAt < 1500) return; // ignore rapid repeat taps
+  lastRataAt = Date.now();
+  await flipCamera();
+  const which = state.facingMode === 'environment' ? 'back' : 'front';
+  toast(`${peer.name} switched you to your ${which} camera (Rata Touille). Tap the flip button to switch back.`);
+}
 
 // ---------------------------------------------------------------------------
 // Stepping away (e.g. switching to WhatsApp on a phone)

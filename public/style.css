@@ -130,6 +130,14 @@ button {
   margin: 0;
 }
 
+.join-form .notice {
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .join-form label {
   display: flex;
   flex-direction: column;
@@ -569,13 +577,47 @@ button {
   height: 30px;
 }
 
-/* With a mouse, only show the button while hovering the tile. */
+/* Rata Touille: switch that person's camera, bottom-right of their tile */
+.tile .rata {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  width: 36px;
+  height: 36px;
+  display: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  transition: opacity 0.15s;
+}
+
+.tile .rata svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tile.can-rata:not(.video-off) .rata {
+  display: grid;
+}
+
+.tile.can-rata:not(.video-off) .label {
+  max-width: calc(100% - 60px); /* leave room for the button */
+}
+
+/* With a mouse, only show the buttons while hovering the tile. */
 @media (hover: hover) {
-  .tile .zoom {
+  .tile .zoom,
+  .tile .rata {
     opacity: 0;
   }
   .tile:hover .zoom,
-  .tile .zoom:focus-visible {
+  .tile .zoom:focus-visible,
+  .tile:hover .rata,
+  .tile .rata:focus-visible {
     opacity: 1;
   }
 }
