@@ -77,6 +77,8 @@ const server =
 
 /** @type {Map<string, Map<string, {ws: import('ws').WebSocket, name: string}>>} */
 const rooms = new Map();
+/** room -> secret key held by whoever created it (the first person into an empty room). */
+const roomHosts = new Map();
 const wss = new WebSocketServer({ server, path: '/ws' });
 
 function send(ws, msg) {
@@ -101,19 +103,28 @@ wss.on('connection', (ws) => {
     if (msg.type === 'join' && !roomId) {
       const requested = String(msg.room || '').trim().slice(0, 64);
       if (!requested) return send(ws, { type: 'error', message: 'Room name required' });
-      const room = rooms.get(requested) ?? new Map();
+      const existing = rooms.get(requested);
+      const room = existing ?? new Map();
       if (room.size >= MAX_PEERS_PER_ROOM) {
         return send(ws, { type: 'error', message: `This room is full — a call can have at most ${MAX_PEERS_PER_ROOM} people.` });
       }
       roomId = requested;
       const name = String(msg.name || 'Guest').trim().slice(0, 40) || 'Guest';
 
+      // The creator gets a host key; showing it again later (Rejoin, reload) restores host rights.
+      let hostKey;
+      if (!existing) {
+        hostKey = crypto.randomUUID();
+        roomHosts.set(requested, hostKey);
+      }
+      const host = !existing || (typeof msg.hostKey === 'string' && msg.hostKey === roomHosts.get(requested));
+
       // Tell existing peers first so they're ready for the newcomer's offers.
       for (const [peerId, peer] of room) send(peer.ws, { type: 'peer-joined', id, name });
       const peers = [...room].map(([peerId, p]) => ({ id: peerId, name: p.name }));
       room.set(id, { ws, name });
       rooms.set(roomId, room);
-      send(ws, { type: 'joined', id, peers });
+      send(ws, { type: 'joined', id, peers, host, hostKey });
       return;
     }
 
@@ -133,7 +144,10 @@ wss.on('connection', (ws) => {
     if (!room) return;
     room.delete(id);
     for (const peer of room.values()) send(peer.ws, { type: 'peer-left', id });
-    if (room.size === 0) rooms.delete(roomId);
+    if (room.size === 0) {
+      rooms.delete(roomId);
+      roomHosts.delete(roomId);
+    }
   });
 });
 

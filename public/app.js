@@ -60,6 +60,8 @@ const state = {
   name: '',
   room: '',
   inCall: false,
+  /** True for the person who created the room: only they can zoom tiles out. */
+  isHost: false,
   callStartedAt: 0,
   rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
   localStream: new MediaStream(), // camera + mic (stream object stays the same across camera flips)
@@ -423,6 +425,27 @@ function broadcastMeta() {
   for (const id of state.peers.keys()) sendSignal(id, meta);
 }
 
+// The room's creator gets a key from the server; keeping it lets them rejoin as host.
+function hostKeyStorage(room) {
+  return `vc-host:${room}`;
+}
+
+function loadHostKey(room) {
+  try {
+    return localStorage.getItem(hostKeyStorage(room)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveHostKey(room, key) {
+  try {
+    localStorage.setItem(hostKeyStorage(room), key);
+  } catch {
+    /* storage unavailable: host rights last until they leave */
+  }
+}
+
 async function joinRoom(name, room) {
   state.name = name;
   state.room = room;
@@ -439,7 +462,7 @@ async function joinRoom(name, room) {
     state.ws = ws;
     let joined = false;
 
-    ws.onopen = () => wsSend({ type: 'join', room, name });
+    ws.onopen = () => wsSend({ type: 'join', room, name, hostKey: loadHostKey(room) });
     ws.onerror = () => {
       if (!joined) reject(new Error('Could not reach the server'));
     };
@@ -453,6 +476,8 @@ async function joinRoom(name, room) {
         case 'joined':
           joined = true;
           state.myId = msg.id;
+          state.isHost = !!msg.host;
+          if (msg.hostKey) saveHostKey(room, msg.hostKey);
           enterCallView();
           // The newcomer starts every connection; people already here wait for its offer.
           for (const p of msg.peers) createPeer(p.id, p.name, true);
@@ -794,7 +819,20 @@ function zoomKeyFor(key) {
   return key === 'preview' || key === 'local:cam' ? 'self' : key;
 }
 
+/** In a call, only the room's creator may zoom out past a tile's default. */
+function canZoomOut() {
+  return !state.inCall || state.isHost;
+}
+
+function minZoom(t) {
+  return canZoomOut() ? 0 : defaultZoom(t);
+}
+
 function getZoom(t) {
+  return Math.max(chosenZoom(t), minZoom(t));
+}
+
+function chosenZoom(t) {
   if (zoomLevels.has(t.zk)) return zoomLevels.get(t.zk);
   if (t.zk === 'self') {
     try {
@@ -879,6 +917,7 @@ function addZoom(el, video, key, fallback) {
 
   btn.addEventListener('click', (e) => {
     e.stopPropagation(); // don't also move the tile to the stage
+    if (!canZoomOut()) return; // the button is hidden for everyone but the room's creator
     // Toggle between the whole picture and this tile's default zoom.
     setZoom(t.zk, getZoom(t) >= 1 ? 0 : Math.max(defaultZoom(t), 1));
   });
@@ -886,7 +925,8 @@ function addZoom(el, video, key, fallback) {
   const zoomBy = (factor) => {
     const cover = coverRatio(t);
     if (cover == null) return;
-    const scale = Math.min(Math.max(levelToScale(getZoom(t), cover) * factor, 1), cover * ZOOM_MAX);
+    const floor = levelToScale(minZoom(t), cover);
+    const scale = Math.min(Math.max(levelToScale(getZoom(t), cover) * factor, floor), cover * ZOOM_MAX);
     setZoom(t.zk, scaleToLevel(scale, cover));
   };
 
@@ -1156,6 +1196,7 @@ document.addEventListener('visibilitychange', () => {
 
 function enterCallView() {
   state.inCall = true;
+  $('#call').classList.toggle('host', state.isHost);
   state.callStartedAt = Date.now();
   requestWakeLock();
   $('#lobby').hidden = true;

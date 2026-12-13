@@ -557,8 +557,9 @@ button {
   height: 18px;
 }
 
-.tile.video-off .zoom {
-  display: none;
+.tile.video-off .zoom,
+.call:not(.host) .tile .zoom {
+  display: none; /* in a call, only the room's creator gets the zoom-out button */
 }
 
 .pip-slot .tile .zoom {
